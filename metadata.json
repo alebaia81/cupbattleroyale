@@ -1,0 +1,6 @@
+{
+  "name": "Battaglia nell'Anello",
+  "description": "Simulatore interattivo di fisica 2D Battle Royale in formato verticale 9:16 con le squadre dei top 5 campionati europei, loghi personalizzati e audio sintetizzato.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
