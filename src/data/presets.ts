@@ -508,9 +508,19 @@ export const PRESET_META: Record<
   },
 };
 
+export function getPresetFixedCount(
+  pack: Exclude<PresetPackId, 'custom'>,
+  selectedLeagues: LeagueId[] = ['seriea', 'premier']
+): number {
+  if (pack === 'duel') {
+    return getLeaguesTeamCount(selectedLeagues);
+  }
+  return PRESET_META[pack].defaultCount;
+}
+
 export function buildPresetContestants(
   pack: Exclude<PresetPackId, 'custom'>,
-  count: number,
+  _count: number,
   selectedLeagues: LeagueId[] = ['seriea', 'premier']
 ): ContestantDef[] {
   let source: RawEntry[];
@@ -561,10 +571,8 @@ export function buildPresetContestants(
   }
 
   const result: ContestantDef[] = [];
-  for (let i = 0; i < count; i++) {
-    const base = source[i % source.length];
-    const cycle = Math.floor(i / source.length);
-    const suffix = cycle > 0 ? ` ${cycle + 1}` : '';
+  for (let i = 0; i < source.length; i++) {
+    const base = source[i];
     const imageUrl =
       category === 'club'
         ? `${import.meta.env.BASE_URL}logos/${base.code}.png`
@@ -574,8 +582,8 @@ export function buildPresetContestants(
 
     result.push({
       id: `${pack}-${i}-${base.code}`,
-      name: `${base.name}${suffix}`,
-      shortCode: cycle > 0 ? `${base.code.slice(0, 2)}${cycle + 1}` : base.code,
+      name: base.name,
+      shortCode: base.code,
       primaryColor: base.p,
       secondaryColor: base.s,
       accentColor: base.a,

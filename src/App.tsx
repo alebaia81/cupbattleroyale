@@ -5,6 +5,7 @@ import { CreatorDrawer } from './components/CreatorDrawer';
 import {
   buildPresetContestants,
   getLeaguesTeamCount,
+  getPresetFixedCount,
   PRESET_META,
 } from './data/presets';
 import {
@@ -16,6 +17,7 @@ import {
   PresetPackId,
   RenderedContestant,
   SimulationConfig,
+  TournamentBannerInfo,
   WinnerInfo,
 } from './types/arena';
 import {
@@ -56,21 +58,67 @@ const INITIAL_CONFIG: SimulationConfig = {
   shockwaveEnabled: true,
   pinballBumpersEnabled: false,
   slowMoFinaleEnabled: true,
+  tournamentModeEnabled: false,
 };
+
+const GROUP_LETTERS = ['A', 'B', 'C', 'D'];
+
+interface TournamentSession {
+  groups: RenderedContestant[][];
+  stage: 'GROUP' | 'FINAL';
+  groupIndex: number;
+  qualifiersPerGroup: number;
+  qualified: RenderedContestant[];
+}
+
+function createTournamentSession(contestants: RenderedContestant[]): TournamentSession | null {
+  if (contestants.length < 10) return null;
+  const shuffled = [...contestants];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
+  }
+
+  const groupCount = contestants.length >= 24 ? 4 : 2;
+  const groups: RenderedContestant[][] = Array.from({ length: groupCount }, () => []);
+  shuffled.forEach((c, idx) => {
+    groups[idx % groupCount].push(c);
+  });
+
+  const minGroupSize = Math.min(...groups.map((g) => g.length));
+  const qualifiersPerGroup = minGroupSize >= 6 ? 4 : 2;
+
+  return {
+    groups,
+    stage: 'GROUP',
+    groupIndex: 0,
+    qualifiersPerGroup,
+    qualified: [],
+  };
+}
 
 function loadSavedConfig(): SimulationConfig {
   try {
     const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return INITIAL_CONFIG;
     const parsed = JSON.parse(raw) as Partial<SimulationConfig>;
+    const rawPack = parsed.presetPack;
+    const pack: Exclude<PresetPackId, 'custom'> =
+      rawPack && rawPack !== 'custom' && rawPack in PRESET_META
+        ? rawPack
+        : 'top5';
+    const selectedLeagues =
+      Array.isArray(parsed.selectedLeagues) && parsed.selectedLeagues.length > 0
+        ? parsed.selectedLeagues
+        : INITIAL_CONFIG.selectedLeagues;
     const merged: SimulationConfig = {
       ...INITIAL_CONFIG,
       ...parsed,
-      presetPack: parsed.presetPack === 'custom' ? 'top5' : (parsed.presetPack ?? INITIAL_CONFIG.presetPack),
-      selectedLeagues:
-        Array.isArray(parsed.selectedLeagues) && parsed.selectedLeagues.length > 0
-          ? parsed.selectedLeagues
-          : INITIAL_CONFIG.selectedLeagues,
+      presetPack: pack,
+      selectedLeagues,
+      contestantCount: getPresetFixedCount(pack, selectedLeagues),
       favoriteIds: Array.isArray(parsed.favoriteIds) ? parsed.favoriteIds.slice(0, 5) : [],
       excludedIds: Array.isArray(parsed.excludedIds) ? parsed.excludedIds : [],
       predictionId: typeof parsed.predictionId === 'string' ? parsed.predictionId : null,
@@ -79,6 +127,7 @@ function loadSavedConfig(): SimulationConfig {
           ? parsed.simSpeedMultiplier
           : 1,
       arenaTheme: parsed.arenaTheme ?? 'neon',
+      tournamentModeEnabled: Boolean(parsed.tournamentModeEnabled),
     };
     return merged;
   } catch {
@@ -115,6 +164,8 @@ export default function App() {
   const [muted, setMuted] = useState(false);
 
   const [customLogos, setCustomLogos] = useState<RenderedContestant[]>([]);
+  const [tournamentSession, setTournamentSession] = useState<TournamentSession | null>(null);
+  const [groupQualifiers, setGroupQualifiers] = useState<RenderedContestant[] | null>(null);
   const countdownTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -194,21 +245,79 @@ export default function App() {
     return filtered.length >= 2 ? filtered : poolContestants;
   }, [poolContestants, config.excludedIds]);
 
+  // Crea o aggiorna la sessione gironi quando la Modalità Torneo è attiva e il pool cambia
+  const activePoolKey = useMemo(
+    () => activeContestants.map((c) => c.id).join('|'),
+    [activeContestants]
+  );
+
+  useEffect(() => {
+    if (!config.tournamentModeEnabled) {
+      setTournamentSession(null);
+      setGroupQualifiers(null);
+      return;
+    }
+    setTournamentSession(createTournamentSession(activeContestants));
+    setGroupQualifiers(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.tournamentModeEnabled, activePoolKey]);
+
+  // Aggiorna in-place i badge idratati dentro tournamentSession senza resettare i gironi
+  useEffect(() => {
+    setTournamentSession((prev) => {
+      if (!prev) return prev;
+      const byId = new Map(activeContestants.map((c) => [c.id, c]));
+      return {
+        ...prev,
+        groups: prev.groups.map((g) => g.map((c) => byId.get(c.id) ?? c)),
+        qualified: prev.qualified.map((c) => byId.get(c.id) ?? c),
+      };
+    });
+  }, [activeContestants]);
+
+  const stageContestants = useMemo(() => {
+    if (!config.tournamentModeEnabled || !tournamentSession) {
+      return activeContestants;
+    }
+    if (tournamentSession.stage === 'FINAL') {
+      return tournamentSession.qualified;
+    }
+    return tournamentSession.groups[tournamentSession.groupIndex] ?? activeContestants;
+  }, [config.tournamentModeEnabled, tournamentSession, activeContestants]);
+
+  const tournamentInfo = useMemo<TournamentBannerInfo | null>(() => {
+    if (!config.tournamentModeEnabled || !tournamentSession) return null;
+    if (tournamentSession.stage === 'FINAL') {
+      return {
+        stage: 'FINAL',
+        roundLabel: `GRANDE FINALE · ${tournamentSession.qualified.length} CLUB`,
+        targetSurvivors: 1,
+        isLastGroup: true,
+        nextRoundLabel: 'Gioca Ancora',
+      };
+    }
+    const letter = GROUP_LETTERS[tournamentSession.groupIndex] ?? String(tournamentSession.groupIndex + 1);
+    const total = tournamentSession.groups.length;
+    const isLastGroup = tournamentSession.groupIndex >= total - 1;
+    const nextLetter = GROUP_LETTERS[tournamentSession.groupIndex + 1] ?? String(tournamentSession.groupIndex + 2);
+    return {
+      stage: 'GROUP',
+      roundLabel: `GIRONE ${letter} (${tournamentSession.groupIndex + 1}/${total}) · TOP ${tournamentSession.qualifiersPerGroup}`,
+      targetSurvivors: tournamentSession.qualifiersPerGroup,
+      isLastGroup,
+      nextRoundLabel: isLastGroup ? 'Avvia Grande Finale!' : `Avvia Girone ${nextLetter}`,
+    };
+  }, [config.tournamentModeEnabled, tournamentSession]);
+
   useEffect(() => {
     if (gameState === 'IDLE') {
-      setRemainingCount(activeContestants.length);
+      setRemainingCount(stageContestants.length);
     }
-  }, [activeContestants.length, gameState]);
+  }, [stageContestants.length, gameState]);
 
   const startBattleSequence = useCallback(() => {
     soundEngine.unlock();
     clearCountdownTimers();
-
-    if (!config.countdownEnabled) {
-      setCountdownValue(null);
-      setGameState('RUNNING');
-      return;
-    }
 
     setGameState('COUNTDOWN');
     const steps = ['3', '2', '1', 'VIA!'];
@@ -221,13 +330,20 @@ export default function App() {
           const runTimer = window.setTimeout(() => {
             setCountdownValue(null);
             setGameState('RUNNING');
-          }, 420);
+          }, 340);
           countdownTimersRef.current.push(runTimer);
         }
-      }, idx * 780);
+      }, idx * 580);
       countdownTimersRef.current.push(t);
     });
-  }, [config.countdownEnabled, clearCountdownTimers]);
+  }, [clearCountdownTimers]);
+
+  const handleSkipCountdown = useCallback(() => {
+    soundEngine.unlock();
+    clearCountdownTimers();
+    setCountdownValue(null);
+    setGameState('RUNNING');
+  }, [clearCountdownTimers]);
 
   const handleReset = useCallback(() => {
     clearCountdownTimers();
@@ -235,22 +351,74 @@ export default function App() {
     setGameState('IDLE');
     setLastElimination(null);
     setWinnerInfo(null);
-    setRemainingCount(activeContestants.length);
+    setGroupQualifiers(null);
+    if (config.tournamentModeEnabled) {
+      const fresh = createTournamentSession(activeContestants);
+      setTournamentSession(fresh);
+      setRemainingCount(fresh ? fresh.groups[0].length : activeContestants.length);
+    } else {
+      setRemainingCount(activeContestants.length);
+    }
     setResetSignal((n) => n + 1);
-  }, [clearCountdownTimers, activeContestants.length]);
+  }, [clearCountdownTimers, activeContestants, config.tournamentModeEnabled]);
 
   const handlePlayAgain = useCallback(() => {
     clearCountdownTimers();
     setCountdownValue(null);
     setLastElimination(null);
     setWinnerInfo(null);
-    setRemainingCount(activeContestants.length);
+    setGroupQualifiers(null);
+    if (config.tournamentModeEnabled) {
+      const fresh = createTournamentSession(activeContestants);
+      setTournamentSession(fresh);
+      setRemainingCount(fresh ? fresh.groups[0].length : activeContestants.length);
+    } else {
+      setRemainingCount(activeContestants.length);
+    }
     setResetSignal((n) => n + 1);
     const t = window.setTimeout(() => {
       startBattleSequence();
     }, 30);
     countdownTimersRef.current.push(t);
-  }, [clearCountdownTimers, activeContestants.length, startBattleSequence]);
+  }, [clearCountdownTimers, activeContestants, config.tournamentModeEnabled, startBattleSequence]);
+
+  const handleGroupComplete = useCallback((survivors: RenderedContestant[]) => {
+    setGroupQualifiers(survivors);
+    setGameState('ROUND_END');
+    setTournamentSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        qualified: [...prev.qualified, ...survivors],
+      };
+    });
+  }, []);
+
+  const handleNextTournamentRound = useCallback(() => {
+    clearCountdownTimers();
+    setCountdownValue(null);
+    setLastElimination(null);
+    setGroupQualifiers(null);
+    setTournamentSession((prev) => {
+      if (!prev) return prev;
+      const isLastGroup = prev.groupIndex >= prev.groups.length - 1;
+      if (isLastGroup) {
+        return {
+          ...prev,
+          stage: 'FINAL',
+        };
+      }
+      return {
+        ...prev,
+        groupIndex: prev.groupIndex + 1,
+      };
+    });
+    setResetSignal((n) => n + 1);
+    const t = window.setTimeout(() => {
+      startBattleSequence();
+    }, 40);
+    countdownTimersRef.current.push(t);
+  }, [clearCountdownTimers, startBattleSequence]);
 
   const handleStartOrPause = useCallback(() => {
     soundEngine.unlock();
@@ -261,13 +429,19 @@ export default function App() {
     } else if (gameState === 'RUNNING') {
       setGameState('PAUSED');
     } else if (gameState === 'COUNTDOWN') {
-      clearCountdownTimers();
-      setCountdownValue(null);
-      setGameState('IDLE');
+      handleSkipCountdown();
+    } else if (gameState === 'ROUND_END') {
+      handleNextTournamentRound();
     } else if (gameState === 'WINNER') {
       handlePlayAgain();
     }
-  }, [gameState, startBattleSequence, clearCountdownTimers, handlePlayAgain]);
+  }, [
+    gameState,
+    startBattleSequence,
+    handleSkipCountdown,
+    handleNextTournamentRound,
+    handlePlayAgain,
+  ]);
 
   const handleToggleMute = useCallback(() => {
     soundEngine.unlock();
@@ -285,7 +459,8 @@ export default function App() {
         patch.gapDegrees !== undefined ||
         patch.ballRadius !== undefined ||
         patch.doubleRingEnabled !== undefined ||
-        patch.pinballBumpersEnabled !== undefined;
+        patch.pinballBumpersEnabled !== undefined ||
+        patch.tournamentModeEnabled !== undefined;
 
       setConfig((prev) => ({ ...prev, ...patch }));
 
@@ -585,7 +760,8 @@ export default function App() {
       <div className="relative flex min-h-0 w-full flex-1 items-center justify-center [container-type:size]">
         <ArenaStage
           config={config}
-          contestants={activeContestants}
+          contestants={stageContestants}
+          allContestants={activeContestants}
           gameState={gameState}
           resetSignal={resetSignal}
           recordToggleSignal={recordToggleSignal}
@@ -593,6 +769,8 @@ export default function App() {
           lastElimination={lastElimination}
           remainingCount={remainingCount}
           winnerInfo={winnerInfo}
+          tournamentInfo={tournamentInfo}
+          groupQualifiers={groupQualifiers}
           onRemainingChange={setRemainingCount}
           onElimination={setLastElimination}
           onWinner={(info) => {
@@ -627,9 +805,14 @@ export default function App() {
               return [...nextList].sort((a, b) => b.wins - a.wins || b.lastWinAt - a.lastWinAt);
             });
           }}
+          onGroupComplete={handleGroupComplete}
+          onNextTournamentRound={handleNextTournamentRound}
           onRecordingChange={setIsRecording}
           onPlayAgain={handlePlayAgain}
           onStartFromIdle={handleStartOrPause}
+          onSkipCountdown={handleSkipCountdown}
+          onQuickSelectPreset={handleSelectPreset}
+          onQuickSetPrediction={handleSetPrediction}
         />
       </div>
 
@@ -648,14 +831,9 @@ export default function App() {
         contestants={poolContestants}
         activeCount={activeContestants.length}
         hallOfFame={hallOfFame}
-        gameState={gameState}
-        muted={muted}
         isRecording={isRecording}
         customCount={customLogos.length}
-        onToggleMute={handleToggleMute}
         onToggleRecord={handleToggleRecord}
-        onStartOrPause={handleStartOrPause}
-        onReset={handleReset}
         onUpdateConfig={handleUpdateConfig}
         onSelectPreset={handleSelectPreset}
         onToggleLeague={handleToggleLeague}

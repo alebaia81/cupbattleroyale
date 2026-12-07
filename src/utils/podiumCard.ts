@@ -1,5 +1,12 @@
 import { ARENA_THEMES } from '../data/presets';
-import { EliminationEvent, GameState, SimulationConfig, WinnerInfo } from '../types/arena';
+import {
+  EliminationEvent,
+  GameState,
+  SimulationConfig,
+  StageBanner,
+  TournamentBannerInfo,
+  WinnerInfo,
+} from '../types/arena';
 
 function drawRoundRectPath(
   ctx: CanvasRenderingContext2D,
@@ -30,6 +37,8 @@ export interface HudCompositeState {
   countdownValue: string | null;
   lastElimination: EliminationEvent | null;
   winnerInfo: WinnerInfo | null;
+  activeBanner?: StageBanner | null;
+  tournamentInfo?: TournamentBannerInfo | null;
 }
 
 /**
@@ -42,7 +51,16 @@ export function drawRecordingHud(
   stageW = 540,
   stageH = 960
 ): void {
-  const { config, gameState, remainingCount, countdownValue, lastElimination, winnerInfo } = hud;
+  const {
+    config,
+    gameState,
+    remainingCount,
+    countdownValue,
+    lastElimination,
+    winnerInfo,
+    activeBanner,
+    tournamentInfo,
+  } = hud;
 
   // 1. Top Title & Counter
   const titlePrefix = config.titlePrefix.trim();
@@ -103,7 +121,70 @@ export function drawRecordingHud(
   ctx.shadowBlur = 16;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText(String(remainingCount), stageW / 2, counterTopY + 14);
+
+  // Optional tournament round pill
+  if (tournamentInfo) {
+    const label = tournamentInfo.roundLabel.toUpperCase();
+    ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+    const pillW = Math.min(stageW - 60, ctx.measureText(label).width + 26);
+    const pillX = stageW / 2 - pillW / 2;
+    const pillY = counterTopY + 80;
+    ctx.shadowBlur = 0;
+    drawRoundRectPath(ctx, pillX, pillY, pillW, 24, 12);
+    ctx.fillStyle =
+      tournamentInfo.stage === 'FINAL'
+        ? 'rgba(250, 204, 21, 0.22)'
+        : 'rgba(34, 211, 238, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle =
+      tournamentInfo.stage === 'FINAL'
+        ? 'rgba(250, 204, 21, 0.65)'
+        : 'rgba(34, 211, 238, 0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = tournamentInfo.stage === 'FINAL' ? '#FEF08A' : '#A5F3FC';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, stageW / 2, pillY + 12.5);
+  }
   ctx.restore();
+
+  // 1b. Dynamic in-game milestone banner (TOP 10, SUDDEN DEATH, FINALE 1v1)
+  if (activeBanner && gameState === 'RUNNING') {
+    ctx.save();
+    const accentBg =
+      activeBanner.accent === 'rose'
+        ? 'rgba(225, 29, 72, 0.92)'
+        : activeBanner.accent === 'amber'
+          ? 'rgba(217, 119, 6, 0.92)'
+          : 'rgba(8, 145, 178, 0.92)';
+    const boxW = Math.min(stageW - 48, 340);
+    const boxH = activeBanner.sublabel ? 54 : 38;
+    const boxX = stageW / 2 - boxW / 2;
+    const boxY = 232;
+
+    drawRoundRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+    ctx.fillStyle = accentBg;
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 18;
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 18px "Barlow Condensed", "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      activeBanner.label.toUpperCase(),
+      stageW / 2,
+      activeBanner.sublabel ? boxY + 18 : boxY + boxH / 2
+    );
+    if (activeBanner.sublabel) {
+      ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillText(activeBanner.sublabel, stageW / 2, boxY + 38);
+    }
+    ctx.restore();
+  }
 
   // 2. Countdown overlay
   if (gameState === 'COUNTDOWN' && countdownValue) {

@@ -1,14 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Matter from 'matter-js';
-import { Download } from 'lucide-react';
-import { ARENA_THEMES } from '../data/presets';
+import { ChevronDown, Download, ListOrdered, Search, Target, Trophy, X } from 'lucide-react';
+import { ARENA_THEMES, PRESET_META } from '../data/presets';
 import {
   EliminationEvent,
   GameState,
   PodiumEntry,
   PredictionResult,
+  PresetPackId,
+  RankingEntry,
   RenderedContestant,
   SimulationConfig,
+  StageBanner,
+  TournamentBannerInfo,
   WinnerInfo,
 } from '../types/arena';
 import { downloadPodiumPoster, drawRecordingHud, HudCompositeState } from '../utils/podiumCard';
@@ -99,6 +103,7 @@ interface ShockwaveRing {
 export interface ArenaStageProps {
   config: SimulationConfig;
   contestants: RenderedContestant[];
+  allContestants: RenderedContestant[];
   gameState: GameState;
   resetSignal: number;
   recordToggleSignal: number;
@@ -106,12 +111,19 @@ export interface ArenaStageProps {
   lastElimination: EliminationEvent | null;
   remainingCount: number;
   winnerInfo: WinnerInfo | null;
+  tournamentInfo: TournamentBannerInfo | null;
+  groupQualifiers: RenderedContestant[] | null;
   onRemainingChange: (remaining: number) => void;
   onElimination: (event: EliminationEvent) => void;
   onWinner: (winner: WinnerInfo) => void;
+  onGroupComplete: (survivors: RenderedContestant[]) => void;
+  onNextTournamentRound: () => void;
   onRecordingChange: (recording: boolean) => void;
   onPlayAgain: () => void;
   onStartFromIdle: () => void;
+  onSkipCountdown: () => void;
+  onQuickSelectPreset: (pack: Exclude<PresetPackId, 'custom'>) => void;
+  onQuickSetPrediction: (id: string | null) => void;
 }
 
 export function getEffectiveBallRadius(desiredRadius: number, count: number): number {
@@ -171,6 +183,7 @@ function drawGoldStar(
 export const ArenaStage: React.FC<ArenaStageProps> = ({
   config,
   contestants,
+  allContestants,
   gameState,
   resetSignal,
   recordToggleSignal,
@@ -178,15 +191,100 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
   lastElimination,
   remainingCount,
   winnerInfo,
+  tournamentInfo,
+  groupQualifiers,
   onRemainingChange,
   onElimination,
   onWinner,
+  onGroupComplete,
+  onNextTournamentRound,
   onRecordingChange,
   onPlayAgain,
   onStartFromIdle,
+  onSkipCountdown,
+  onQuickSelectPreset,
+  onQuickSetPrediction,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const [activeBanner, setActiveBanner] = useState<StageBanner | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
+  const [showFullRanking, setShowFullRanking] = useState(false);
+  const [rankingSearch, setRankingSearch] = useState('');
+  const [quickModal, setQuickModal] = useState<'preset' | 'prediction' | null>(null);
+  const [quickPredSearch, setQuickPredSearch] = useState('');
+
+  const triggerBanner = useCallback(
+    (label: string, accent: StageBanner['accent'], sublabel?: string) => {
+      if (bannerTimerRef.current) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+      setActiveBanner({
+        id: `${label}-${Date.now()}`,
+        label,
+        sublabel,
+        accent,
+      });
+      bannerTimerRef.current = window.setTimeout(() => {
+        setActiveBanner(null);
+        bannerTimerRef.current = null;
+      }, 2400);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (gameState !== 'RUNNING') {
+      if (bannerTimerRef.current) {
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
+      }
+      setActiveBanner(null);
+    }
+    if (gameState !== 'WINNER') {
+      setShowFullRanking(false);
+      setRankingSearch('');
+    }
+    if (gameState !== 'IDLE') {
+      setQuickModal(null);
+    }
+  }, [gameState]);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  const sortedQuickContestants = useMemo(() => {
+    const sorted = [...allContestants].sort((a, b) =>
+      a.name.localeCompare(b.name, 'it', { sensitivity: 'base' })
+    );
+    const q = quickPredSearch.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.shortCode.toLowerCase().includes(q)
+    );
+  }, [allContestants, quickPredSearch]);
+
+  const predictedContestant = useMemo(
+    () => (config.predictionId ? allContestants.find((c) => c.id === config.predictionId) ?? null : null),
+    [allContestants, config.predictionId]
+  );
+
+  const filteredRanking = useMemo(() => {
+    if (!winnerInfo) return [];
+    const q = rankingSearch.trim().toLowerCase();
+    if (!q) return winnerInfo.fullRanking;
+    return winnerInfo.fullRanking.filter(
+      (e) =>
+        e.contestant.name.toLowerCase().includes(q) ||
+        e.contestant.shortCode.toLowerCase().includes(q)
+    );
+  }, [winnerInfo, rankingSearch]);
 
   const configRef = useRef(config);
   configRef.current = config;
@@ -194,17 +292,24 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
 
+  const tournamentInfoRef = useRef(tournamentInfo);
+  tournamentInfoRef.current = tournamentInfo;
+
   const callbacksRef = useRef({
     onRemainingChange,
     onElimination,
     onWinner,
+    onGroupComplete,
     onRecordingChange,
+    triggerBanner,
   });
   callbacksRef.current = {
     onRemainingChange,
     onElimination,
     onWinner,
+    onGroupComplete,
     onRecordingChange,
+    triggerBanner,
   };
 
   const hudRef = useRef<HudCompositeState>({
@@ -214,6 +319,8 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
     countdownValue,
     lastElimination,
     winnerInfo,
+    activeBanner,
+    tournamentInfo,
   });
   hudRef.current = {
     config,
@@ -222,6 +329,8 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
     countdownValue,
     lastElimination,
     winnerInfo,
+    activeBanner,
+    tournamentInfo,
   };
 
   const recorderRef = useRef<{
@@ -832,7 +941,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
       }
       sim.slowMoFinaleActive = slowMoDanger;
 
-      if (state === 'WINNER') {
+      if (state === 'WINNER' || state === 'ROUND_END') {
         sim.timeScale += (0.24 - sim.timeScale) * 0.08;
       } else if (slowMoDanger) {
         sim.timeScale += (0.34 - sim.timeScale) * 0.24;
@@ -841,12 +950,13 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
       }
 
       // Sudden Death progressive speed & direction reversal when few clubs remain
+      const targetSurvivors = tournamentInfoRef.current?.targetSurvivors ?? 1;
       const suddenThreshold = Math.min(15, Math.max(4, Math.floor(sim.totalInitial * 0.45)));
       const inSuddenDeath =
         state === 'RUNNING' &&
         cfg.suddenDeathEnabled &&
         sim.balls.size <= suddenThreshold &&
-        sim.balls.size > 1;
+        sim.balls.size > targetSurvivors;
 
       if (inSuddenDeath) {
         if (!sim.suddenDeathActive) {
@@ -854,6 +964,11 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
           sim.lastFlipMs = sim.simElapsedMs;
           sim.flipFlash = 1;
           sim.ringPulse = 1;
+          callbacksRef.current.triggerBanner(
+            'SUDDEN DEATH!',
+            'amber',
+            'Velocità e inversioni attive'
+          );
         } else if (sim.simElapsedMs - sim.lastFlipMs >= 8500) {
           sim.directionSign *= -1;
           sim.lastFlipMs = sim.simElapsedMs;
@@ -889,7 +1004,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
         effectiveRingSpeed = cfg.ringSpeed * speedMult * sim.directionSign;
       }
 
-      if (state === 'RUNNING' || state === 'WINNER') {
+      if (state === 'RUNNING' || state === 'WINNER' || state === 'ROUND_END') {
         // Progressive shrinking ring if enabled
         if (state === 'RUNNING' && cfg.shrinkingRingEnabled) {
           const minRadius = Math.max(138, sim.ballRadius * 4.2);
@@ -1092,8 +1207,8 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
           const shockwaveInterval = sim.totalInitial <= 35 ? 8 : 15;
 
           for (const entry of toRemove) {
-            // If removing this would leave 0 and we had >=2, crown this last ball instead!
-            if (sim.balls.size === 1 && sim.totalInitial >= 2 && !sim.winnerTriggered) {
+            // Protect minimum target survivors (1 in normal/final, N in group stage)
+            if (sim.balls.size <= targetSurvivors && sim.totalInitial > targetSurvivors && !sim.winnerTriggered) {
               Matter.Body.setPosition(entry.body, { x: RING_CENTER_X, y: RING_CENTER_Y });
               Matter.Body.setVelocity(entry.body, { x: 0, y: 0 });
               break;
@@ -1124,10 +1239,26 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               sim.shakeIntensity = Math.max(sim.shakeIntensity, remaining <= 2 ? 9.5 : 5.5);
             }
 
+            // Dynamic milestone banners
+            if (targetSurvivors === 1) {
+              if (remaining === 10 && sim.totalInitial >= 16) {
+                callbacksRef.current.triggerBanner('TOP 10!', 'cyan', 'Restano 10 contendenti');
+              } else if (remaining === 2 && sim.totalInitial >= 4) {
+                const pair = Array.from(sim.balls.values());
+                if (pair.length === 2) {
+                  callbacksRef.current.triggerBanner(
+                    'FINALE 1v1',
+                    'rose',
+                    `${pair[0].contestant.name} vs ${pair[1].contestant.name}`
+                  );
+                }
+              }
+            }
+
             // Periodic Shockwave burst from center
             if (
               cfg.shockwaveEnabled &&
-              remaining > 1 &&
+              remaining > targetSurvivors &&
               sim.eliminationsSinceShockwave >= shockwaveInterval
             ) {
               sim.eliminationsSinceShockwave = 0;
@@ -1162,7 +1293,17 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               timestamp: Date.now(),
             });
 
-            if (remaining === 1 && sim.totalInitial >= 2 && !sim.winnerTriggered) {
+            // Group stage completion (top N survive)
+            if (targetSurvivors > 1 && remaining <= targetSurvivors && !sim.winnerTriggered) {
+              sim.winnerTriggered = true;
+              spawnConfettiBurst(sim);
+              soundEngine.playVictoryFanfare();
+              const survivors = Array.from(sim.balls.values()).map((b) => b.contestant);
+              callbacksRef.current.onGroupComplete(survivors);
+              break;
+            }
+
+            if (targetSurvivors === 1 && remaining === 1 && sim.totalInitial >= 2 && !sim.winnerTriggered) {
               sim.winnerTriggered = true;
               const survivor = Array.from(sim.balls.values())[0];
               spawnConfettiBurst(sim);
@@ -1180,6 +1321,15 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               if (third) {
                 podium.push({ rank: 3, contestant: third.contestant, timeSec: third.timeSec });
               }
+
+              const fullRanking: RankingEntry[] = [
+                { rank: 1, contestant: survivor.contestant, timeSec: durationSeconds },
+                ...[...sim.eliminationOrder].reverse().map((item, idx) => ({
+                  rank: idx + 2,
+                  contestant: item.contestant,
+                  timeSec: item.timeSec,
+                })),
+              ];
 
               let predictionResult: PredictionResult | null = null;
               if (cfg.predictionId) {
@@ -1207,6 +1357,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
                 totalContestants: sim.totalInitial,
                 durationSeconds,
                 podium,
+                fullRanking,
                 predictionResult,
               });
               break;
@@ -1747,20 +1898,189 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
           <span className="font-display text-[clamp(36px,12.2cqw,68px)] leading-none font-black tracking-tight text-white tabular-nums drop-shadow-[0_4px_18px_rgba(34,211,238,0.28)]">
             {remainingCount}
           </span>
+          {tournamentInfo && (
+            <span
+              className={`mt-1.5 rounded-full border px-3 py-0.5 text-[clamp(9px,2.1cqw,11px)] font-extrabold tracking-wider uppercase backdrop-blur-md ${
+                tournamentInfo.stage === 'FINAL'
+                  ? 'border-amber-400/60 bg-amber-400/20 text-amber-200'
+                  : 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+              }`}
+            >
+              {tournamentInfo.roundLabel}
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Idle Start Overlay (Tap to start directly on stage) */}
+      {/* Dynamic In-Game Milestone Banner (TOP 10, SUDDEN DEATH, FINALE 1v1) */}
+      {activeBanner && gameState === 'RUNNING' && (
+        <div className="pointer-events-none absolute inset-x-0 top-[23.5cqw] z-20 flex justify-center px-[5cqw] select-none">
+          <div
+            key={activeBanner.id}
+            className={`animate-ticker-pop flex max-w-[90%] flex-col items-center rounded-2xl border px-4 py-2 text-center shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur-md ${
+              activeBanner.accent === 'rose'
+                ? 'border-rose-300/60 bg-rose-600/90 text-white'
+                : activeBanner.accent === 'amber'
+                  ? 'border-amber-300/60 bg-amber-500/90 text-slate-950'
+                  : 'border-cyan-300/60 bg-cyan-600/90 text-white'
+            }`}
+          >
+            <span className="font-display text-[clamp(16px,4.2cqw,22px)] leading-tight font-black tracking-wider uppercase">
+              {activeBanner.label}
+            </span>
+            {activeBanner.sublabel && (
+              <span className="mt-0.5 truncate text-[clamp(10px,2.4cqw,12px)] font-bold opacity-95">
+                {activeBanner.sublabel}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Idle Start Overlay + Quick Preset & Prediction Pills */}
       {gameState === 'IDLE' && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pt-12">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-[5cqw] pt-[12cqw]">
           <button
             type="button"
             onClick={onStartFromIdle}
-            className="pointer-events-auto group flex items-center gap-3 rounded-full border border-cyan-300/45 bg-slate-950/80 px-7 py-3.5 text-base font-bold tracking-wider text-white uppercase backdrop-blur-md transition-all duration-150 hover:scale-105 hover:border-cyan-300 hover:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 active:scale-95"
+            className="pointer-events-auto group flex items-center gap-3 rounded-full border border-cyan-300/50 bg-slate-950/85 px-7 py-3.5 text-[clamp(13px,3.2cqw,16px)] font-bold tracking-wider text-white uppercase shadow-[0_8px_32px_rgba(0,0,0,0.5)] backdrop-blur-md transition-all duration-150 hover:scale-105 hover:border-cyan-300 hover:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 active:scale-95"
           >
             <span className="inline-block h-0 w-0 border-y-[7px] border-l-[12px] border-y-transparent border-l-[#FACC15] transition-transform group-hover:translate-x-0.5" />
-            Avvia Battaglia
+            {tournamentInfo ? `Avvia ${tournamentInfo.roundLabel.split('·')[0].trim()}` : 'Avvia Battaglia'}
           </button>
+
+          {/* Scelta rapida Campionato e Pronostico */}
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQuickModal('preset')}
+              className="flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-3.5 py-1.5 text-[clamp(10px,2.4cqw,12px)] font-semibold text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-white"
+            >
+              <Trophy className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="max-w-[130px] truncate">
+                {config.presetPack === 'custom'
+                  ? 'Loghi Custom'
+                  : PRESET_META[config.presetPack].label}
+              </span>
+              <ChevronDown className="h-3 w-3 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickModal('prediction')}
+              className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[clamp(10px,2.4cqw,12px)] font-semibold backdrop-blur-md transition ${
+                predictedContestant
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'border-white/15 bg-slate-950/80 text-slate-200 hover:border-emerald-400/60 hover:text-emerald-200'
+              }`}
+            >
+              <Target className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="max-w-[115px] truncate">
+                {predictedContestant ? predictedContestant.name : 'Pronostico'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Picker Modal (Preset o Pronostico A-Z) */}
+      {gameState === 'IDLE' && quickModal && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70 p-[5cqw] backdrop-blur-sm">
+          <div className="flex max-h-[76%] w-full max-w-[340px] flex-col rounded-2xl border border-slate-700/80 bg-[#0B1120] p-3.5 shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between">
+              <h3 className="text-xs font-bold tracking-wider text-white uppercase">
+                {quickModal === 'preset' ? 'Scegli Campionato' : 'Scegli Pronostico (A–Z)'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickModal(null);
+                  setQuickPredSearch('');
+                }}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {quickModal === 'preset' ? (
+              <div className="grid grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+                {(Object.keys(PRESET_META) as Array<Exclude<PresetPackId, 'custom'>>).map(
+                  (packId) => {
+                    const active = config.presetPack === packId;
+                    return (
+                      <button
+                        key={packId}
+                        type="button"
+                        onClick={() => {
+                          onQuickSelectPreset(packId);
+                          setQuickModal(null);
+                        }}
+                        className={`truncate rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition ${
+                          active
+                            ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                            : 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-600'
+                        }`}
+                      >
+                        {PRESET_META[packId].label}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="text"
+                      value={quickPredSearch}
+                      onChange={(e) => setQuickPredSearch(e.target.value)}
+                      placeholder="Cerca squadra..."
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900 py-1.5 pr-2.5 pl-8 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+                  {config.predictionId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onQuickSetPrediction(null);
+                        setQuickModal(null);
+                      }}
+                      className="shrink-0 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] font-semibold text-rose-300 hover:border-rose-400/60"
+                    >
+                      Nessuno
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 overflow-y-auto pr-0.5">
+                  {sortedQuickContestants.map((c) => {
+                    const isPick = config.predictionId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          onQuickSetPrediction(c.id);
+                          setQuickModal(null);
+                          setQuickPredSearch('');
+                        }}
+                        className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-center transition ${
+                          isPick
+                            ? 'border-emerald-400 bg-emerald-400/20 text-white'
+                            : 'border-slate-800 bg-slate-900/75 text-slate-300 hover:border-emerald-400/50 hover:text-white'
+                        }`}
+                      >
+                        <img src={c.badgeDataUrl} alt={c.name} className="h-8 w-8 rounded-full" />
+                        <span className="w-full truncate text-[10px] font-medium">{c.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -1777,14 +2097,59 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
         </div>
       )}
 
-      {/* Countdown Overlay (3, 2, 1, VIA!) */}
+      {/* Countdown Overlay (3, 2, 1, VIA! — tap per saltare) */}
       {gameState === 'COUNTDOWN' && countdownValue && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pt-12 select-none">
+        <div
+          onClick={onSkipCountdown}
+          title="Tocca per saltare il conto alla rovescia"
+          className="absolute inset-0 flex cursor-pointer flex-col items-center justify-center pt-12 select-none"
+        >
           <div
             key={countdownValue}
             className="animate-countdown-pop font-display text-[clamp(76px,24cqw,128px)] leading-none font-black tracking-tight text-[#FACC15] drop-shadow-[0_0_32px_rgba(250,204,21,0.65)]"
           >
             {countdownValue}
+          </div>
+          <span className="mt-2 text-[10px] font-semibold tracking-widest text-slate-400 uppercase">
+            Tocca per saltare
+          </span>
+        </div>
+      )}
+
+      {/* Group Stage Completed Overlay (Torneo a Gironi) */}
+      {gameState === 'ROUND_END' && groupQualifiers && tournamentInfo && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center overflow-y-auto bg-slate-950/60 px-[5cqw] pt-[12cqw] pb-[6cqw] backdrop-blur-[2px]">
+          <div className="animate-winner-reveal flex w-full max-w-[340px] flex-col items-center text-center">
+            <span className="text-[clamp(10px,2.4cqw,12px)] font-extrabold tracking-[0.24em] text-cyan-300 uppercase">
+              Qualificate alla Finale
+            </span>
+            <h2 className="font-display mt-1 text-[clamp(26px,7.5cqw,40px)] leading-none font-black tracking-wide text-white uppercase">
+              {tournamentInfo.roundLabel.split('·')[0].trim()}
+            </h2>
+
+            <div className="mt-4 grid w-full grid-cols-2 gap-2 rounded-2xl border border-white/12 bg-slate-950/80 p-3 backdrop-blur-md">
+              {groupQualifiers.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center gap-2 rounded-xl bg-white/[0.05] px-2.5 py-2"
+                >
+                  <img
+                    src={c.badgeDataUrl}
+                    alt={c.name}
+                    className="h-8 w-8 shrink-0 rounded-full ring-2 ring-cyan-400/60"
+                  />
+                  <span className="truncate text-xs font-bold text-white">{c.name}</span>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={onNextTournamentRound}
+              className="mt-5 rounded-full bg-[#FACC15] px-7 py-3 text-sm font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 active:scale-95"
+            >
+              {tournamentInfo.nextRoundLabel}
+            </button>
           </div>
         </div>
       )}
@@ -1813,49 +2178,107 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               1° Posto · Superate {winnerInfo.totalContestants - 1} · {winnerInfo.durationSeconds}s
             </p>
 
-            {/* Podio Top 3 */}
-            {winnerInfo.podium.length > 1 && (
-              <div className="mt-4 w-full space-y-1.5 rounded-2xl border border-white/12 bg-slate-950/75 p-2.5 backdrop-blur-md">
-                {winnerInfo.podium.map((entry) => {
-                  const badgeStyle =
-                    entry.rank === 1
-                      ? 'bg-[#FACC15] text-slate-950'
-                      : entry.rank === 2
-                        ? 'bg-slate-300 text-slate-950'
-                        : 'bg-amber-700 text-amber-50';
-                  return (
-                    <div
-                      key={`${entry.rank}-${entry.contestant.id}`}
-                      className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 ${
-                        entry.rank === 1 ? 'bg-amber-400/12' : 'bg-white/[0.03]'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black tabular-nums ${badgeStyle}`}
-                        >
-                          {entry.rank}°
-                        </span>
-                        <img
-                          src={entry.contestant.badgeDataUrl}
-                          alt={entry.contestant.name}
-                          className="h-6 w-6 shrink-0 rounded-full ring-1 ring-white/25"
-                        />
-                        <span className="truncate text-xs font-bold text-white">
-                          {entry.contestant.name}
+            {/* Podio Top 3 oppure Classifica Completa */}
+            {showFullRanking ? (
+              <div className="mt-3.5 flex w-full flex-col rounded-2xl border border-white/15 bg-slate-950/90 p-2.5 backdrop-blur-md">
+                <div className="mb-2 flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="text"
+                      value={rankingSearch}
+                      onChange={(e) => setRankingSearch(e.target.value)}
+                      placeholder="Cerca in classifica..."
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900 py-1 pr-2 pl-7 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowFullRanking(false)}
+                    className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-bold text-slate-300 hover:text-white"
+                  >
+                    Podio
+                  </button>
+                </div>
+                <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5 text-left">
+                  {filteredRanking.map((entry) => {
+                    const isPick = config.predictionId === entry.contestant.id;
+                    return (
+                      <div
+                        key={`${entry.rank}-${entry.contestant.id}`}
+                        className={`flex items-center justify-between rounded-lg px-2 py-1 ${
+                          entry.rank === 1
+                            ? 'bg-amber-400/15'
+                            : isPick
+                              ? 'bg-emerald-500/20 ring-1 ring-emerald-400/50'
+                              : 'bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="w-6 shrink-0 font-mono text-[11px] font-bold text-slate-400 tabular-nums">
+                            {entry.rank}°
+                          </span>
+                          <img
+                            src={entry.contestant.badgeDataUrl}
+                            alt={entry.contestant.name}
+                            className="h-5 w-5 shrink-0 rounded-full"
+                          />
+                          <span className="truncate text-xs font-semibold text-white">
+                            {entry.contestant.name}
+                          </span>
+                        </div>
+                        <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                          {entry.timeSec}s
                         </span>
                       </div>
-                      <span className="ml-2 shrink-0 font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
-                        {entry.timeSec}s
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
+            ) : (
+              winnerInfo.podium.length > 1 && (
+                <div className="mt-4 w-full space-y-1.5 rounded-2xl border border-white/12 bg-slate-950/75 p-2.5 backdrop-blur-md">
+                  {winnerInfo.podium.map((entry) => {
+                    const badgeStyle =
+                      entry.rank === 1
+                        ? 'bg-[#FACC15] text-slate-950'
+                        : entry.rank === 2
+                          ? 'bg-slate-300 text-slate-950'
+                          : 'bg-amber-700 text-amber-50';
+                    return (
+                      <div
+                        key={`${entry.rank}-${entry.contestant.id}`}
+                        className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 ${
+                          entry.rank === 1 ? 'bg-amber-400/12' : 'bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black tabular-nums ${badgeStyle}`}
+                          >
+                            {entry.rank}°
+                          </span>
+                          <img
+                            src={entry.contestant.badgeDataUrl}
+                            alt={entry.contestant.name}
+                            className="h-6 w-6 shrink-0 rounded-full ring-1 ring-white/25"
+                          />
+                          <span className="truncate text-xs font-bold text-white">
+                            {entry.contestant.name}
+                          </span>
+                        </div>
+                        <span className="ml-2 shrink-0 font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
+                          {entry.timeSec}s
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
             )}
 
             {/* Risultato Pronostico Pre-Partita */}
-            {winnerInfo.predictionResult && (
+            {winnerInfo.predictionResult && !showFullRanking && (
               <div
                 className={`mt-2.5 w-full rounded-xl border px-3 py-2 text-xs font-bold ${
                   winnerInfo.predictionResult.isCorrect
@@ -1879,22 +2302,30 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               </div>
             )}
 
-            <div className="mt-5 flex items-center justify-center gap-2.5">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onPlayAgain}
-                className="rounded-full bg-[#FACC15] px-7 py-3 text-sm font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FACC15] active:scale-95"
+                className="rounded-full bg-[#FACC15] px-6 py-2.5 text-xs font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FACC15] active:scale-95"
               >
                 Gioca Ancora
               </button>
               <button
                 type="button"
+                onClick={() => setShowFullRanking((v) => !v)}
+                className="flex items-center gap-1.5 rounded-full border border-white/25 bg-slate-900/85 px-3.5 py-2.5 text-xs font-bold tracking-wider text-white uppercase backdrop-blur-md transition hover:border-cyan-400/60 hover:bg-slate-800 active:scale-95"
+              >
+                <ListOrdered className="h-3.5 w-3.5 text-cyan-300" />
+                {showFullRanking ? 'Podio' : `Classifica (${winnerInfo.fullRanking.length})`}
+              </button>
+              <button
+                type="button"
                 onClick={() => downloadPodiumPoster(winnerInfo, config)}
                 title="Scarica copertina Podio PNG 9:16"
-                className="flex items-center gap-1.5 rounded-full border border-white/25 bg-slate-900/85 px-4 py-3 text-xs font-bold tracking-wider text-white uppercase backdrop-blur-md transition hover:border-cyan-400/60 hover:bg-slate-800 active:scale-95"
+                className="flex items-center gap-1.5 rounded-full border border-white/25 bg-slate-900/85 px-3.5 py-2.5 text-xs font-bold tracking-wider text-white uppercase backdrop-blur-md transition hover:border-cyan-400/60 hover:bg-slate-800 active:scale-95"
               >
-                <Download className="h-4 w-4 text-cyan-300" />
-                Podio PNG
+                <Download className="h-3.5 w-3.5 text-cyan-300" />
+                PNG
               </button>
             </div>
           </div>

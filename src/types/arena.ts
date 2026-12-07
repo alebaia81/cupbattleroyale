@@ -1,4 +1,6 @@
-export type GameState = 'IDLE' | 'COUNTDOWN' | 'RUNNING' | 'PAUSED' | 'WINNER';
+export type GameState = 'IDLE' | 'COUNTDOWN' | 'RUNNING' | 'PAUSED' | 'ROUND_END' | 'WINNER';
+
+export type PacePresetId = 'classic' | 'chaos' | 'blitz';
 
 export type LeagueId =
   | 'seriea'
@@ -77,6 +79,28 @@ export interface SimulationConfig {
   shockwaveEnabled: boolean;
   pinballBumpersEnabled: boolean;
   slowMoFinaleEnabled: boolean;
+  tournamentModeEnabled: boolean;
+}
+
+export interface StageBanner {
+  id: string;
+  label: string;
+  sublabel?: string;
+  accent: 'cyan' | 'amber' | 'rose';
+}
+
+export interface RankingEntry {
+  rank: number;
+  contestant: RenderedContestant;
+  timeSec: number;
+}
+
+export interface TournamentBannerInfo {
+  stage: 'GROUP' | 'FINAL';
+  roundLabel: string;
+  targetSurvivors: number;
+  isLastGroup: boolean;
+  nextRoundLabel: string;
 }
 
 export interface EliminationEvent {
@@ -105,6 +129,7 @@ export interface WinnerInfo {
   totalContestants: number;
   durationSeconds: number;
   podium: PodiumEntry[];
+  fullRanking: RankingEntry[];
   predictionResult?: PredictionResult | null;
 }
 
