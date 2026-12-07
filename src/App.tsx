@@ -809,6 +809,7 @@ export default function App() {
           onNextTournamentRound={handleNextTournamentRound}
           onRecordingChange={setIsRecording}
           onPlayAgain={handlePlayAgain}
+          onBackToMenu={handleReset}
           onStartFromIdle={handleStartOrPause}
           onSkipCountdown={handleSkipCountdown}
           onQuickSelectPreset={handleSelectPreset}

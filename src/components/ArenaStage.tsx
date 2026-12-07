@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Matter from 'matter-js';
-import { ChevronDown, Download, ListOrdered, Search, Target, Trophy, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, ListOrdered, Search, Target, Trophy, X } from 'lucide-react';
 import { ARENA_THEMES, PRESET_META } from '../data/presets';
 import {
   EliminationEvent,
@@ -120,6 +120,7 @@ export interface ArenaStageProps {
   onNextTournamentRound: () => void;
   onRecordingChange: (recording: boolean) => void;
   onPlayAgain: () => void;
+  onBackToMenu: () => void;
   onStartFromIdle: () => void;
   onSkipCountdown: () => void;
   onQuickSelectPreset: (pack: Exclude<PresetPackId, 'custom'>) => void;
@@ -200,6 +201,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
   onNextTournamentRound,
   onRecordingChange,
   onPlayAgain,
+  onBackToMenu,
   onStartFromIdle,
   onSkipCountdown,
   onQuickSelectPreset,
@@ -2143,13 +2145,23 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={onNextTournamentRound}
-              className="mt-5 rounded-full bg-[#FACC15] px-7 py-3 text-sm font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 active:scale-95"
-            >
-              {tournamentInfo.nextRoundLabel}
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onNextTournamentRound}
+                className="rounded-full bg-[#FACC15] px-7 py-3 text-sm font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 active:scale-95"
+              >
+                {tournamentInfo.nextRoundLabel}
+              </button>
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                className="flex items-center gap-1.5 rounded-full border border-white/25 bg-slate-900/85 px-4 py-3 text-xs font-bold tracking-wider text-slate-200 uppercase backdrop-blur-md transition hover:border-cyan-400/60 hover:text-white active:scale-95"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Menu
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2306,9 +2318,18 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
               <button
                 type="button"
                 onClick={onPlayAgain}
-                className="rounded-full bg-[#FACC15] px-6 py-2.5 text-xs font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FACC15] active:scale-95"
+                className="rounded-full bg-[#FACC15] px-5 py-2.5 text-xs font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_8px_24px_rgba(250,204,21,0.4)] transition-transform duration-150 hover:scale-105 hover:bg-yellow-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FACC15] active:scale-95"
               >
                 Gioca Ancora
+              </button>
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                title="Torna al menu per cambiare campionato o pronostico"
+                className="flex items-center gap-1.5 rounded-full border border-white/25 bg-slate-900/85 px-3.5 py-2.5 text-xs font-bold tracking-wider text-white uppercase backdrop-blur-md transition hover:border-cyan-400/60 hover:bg-slate-800 active:scale-95"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-slate-300" />
+                Indietro
               </button>
               <button
                 type="button"
