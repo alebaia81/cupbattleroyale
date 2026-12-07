@@ -1332,7 +1332,10 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
 
       const scaleX = targetW / STAGE_WIDTH;
       const scaleY = targetH / STAGE_HEIGHT;
-      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+      const uniformScale = Math.min(scaleX, scaleY);
+      const offsetX = (targetW - STAGE_WIDTH * uniformScale) / 2;
+      const offsetY = (targetH - STAGE_HEIGHT * uniformScale) / 2;
+      ctx.setTransform(uniformScale, 0, 0, uniformScale, offsetX, offsetY);
 
       const shakeX =
         sim.shakeIntensity > 0 ? (Math.random() - 0.5) * 2 * sim.shakeIntensity : 0;
@@ -1715,31 +1718,33 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative aspect-[9/16] h-full max-h-full w-auto max-w-full overflow-hidden bg-[#070B19] sm:rounded-[28px] sm:border sm:border-slate-800/90"
+      className="relative overflow-hidden bg-[#070B19] [container-type:size] sm:rounded-[28px] sm:border sm:border-slate-800/90"
       style={{
+        width: 'min(100cqw, calc(100cqh * 9 / 16))',
+        height: 'min(100cqh, calc(100cqw * 16 / 9))',
         boxShadow: `0 0 80px rgba(${activeTheme.ringRgb[0]}, ${activeTheme.ringRgb[1]}, ${activeTheme.ringRgb[2]}, 0.16)`,
       }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
 
       {/* Top HUD Header */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center px-5 pt-6 text-center select-none sm:pt-7">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center px-[4cqw] pt-[4.5cqw] text-center select-none">
         <h1
-          className="font-display text-center text-[38px] leading-[0.94] font-black tracking-tight uppercase drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)] sm:text-[42px]"
+          className="font-display text-center text-[clamp(22px,7.6cqw,42px)] leading-[0.94] font-black tracking-tight uppercase drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
           style={{ textWrap: 'balance' }}
         >
           {titlePrefix && <span className="text-white">{titlePrefix} </span>}
           {titleHighlight && <span className="text-[#FACC15]">{titleHighlight}</span>}
         </h1>
 
-        <div className="mt-2.5 flex flex-col items-center">
+        <div className="mt-[2cqw] flex flex-col items-center">
           <span
-            className="text-xs font-bold tracking-[0.22em] uppercase"
+            className="text-[clamp(9px,2.3cqw,12px)] font-bold tracking-[0.22em] uppercase"
             style={{ color: activeTheme.counterHex }}
           >
             {config.counterLabel || 'SQUADRE RIMASTE'}
           </span>
-          <span className="font-display text-[62px] leading-none font-black tracking-tight text-white tabular-nums drop-shadow-[0_4px_18px_rgba(34,211,238,0.28)] sm:text-[68px]">
+          <span className="font-display text-[clamp(36px,12.2cqw,68px)] leading-none font-black tracking-tight text-white tabular-nums drop-shadow-[0_4px_18px_rgba(34,211,238,0.28)]">
             {remainingCount}
           </span>
         </div>
@@ -1777,7 +1782,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center pt-12 select-none">
           <div
             key={countdownValue}
-            className="animate-countdown-pop font-display text-[128px] leading-none font-black tracking-tight text-[#FACC15] drop-shadow-[0_0_32px_rgba(250,204,21,0.65)]"
+            className="animate-countdown-pop font-display text-[clamp(76px,24cqw,128px)] leading-none font-black tracking-tight text-[#FACC15] drop-shadow-[0_0_32px_rgba(250,204,21,0.65)]"
           >
             {countdownValue}
           </div>
@@ -1786,25 +1791,25 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
 
       {/* Winner Celebration Overlay with Top 3 Podium */}
       {gameState === 'WINNER' && winnerInfo && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/50 px-5 pt-16 backdrop-blur-[2px]">
+        <div className="absolute inset-0 flex flex-col items-center justify-center overflow-y-auto bg-slate-950/50 px-[4.5cqw] pt-[12cqw] pb-[6cqw] backdrop-blur-[2px]">
           <div className="animate-winner-reveal flex w-full max-w-[340px] flex-col items-center text-center">
-            <span className="text-xs font-extrabold tracking-[0.26em] text-[#FACC15] uppercase drop-shadow">
+            <span className="text-[clamp(10px,2.4cqw,12px)] font-extrabold tracking-[0.26em] text-[#FACC15] uppercase drop-shadow">
               Campione
             </span>
 
-            <div className="relative my-3 flex items-center justify-center">
-              <div className="absolute h-44 w-44 rounded-full bg-[#FACC15]/25 blur-2xl" />
+            <div className="relative my-[2.5cqw] flex items-center justify-center">
+              <div className="absolute h-[clamp(112px,30cqw,176px)] w-[clamp(112px,30cqw,176px)] rounded-full bg-[#FACC15]/25 blur-2xl" />
               <img
                 src={winnerInfo.contestant.badgeDataUrl}
                 alt={winnerInfo.contestant.name}
-                className="relative h-32 w-32 rounded-full shadow-[0_0_44px_rgba(250,204,21,0.55)] ring-4 ring-[#FACC15]"
+                className="relative h-[clamp(84px,23cqw,128px)] w-[clamp(84px,23cqw,128px)] rounded-full shadow-[0_0_44px_rgba(250,204,21,0.55)] ring-4 ring-[#FACC15]"
               />
             </div>
 
-            <h2 className="font-display text-4xl font-black tracking-wide text-white uppercase drop-shadow-lg sm:text-5xl">
+            <h2 className="font-display text-[clamp(26px,8.2cqw,46px)] leading-none font-black tracking-wide text-white uppercase drop-shadow-lg">
               {winnerInfo.contestant.name}
             </h2>
-            <p className="mt-1 text-xs font-semibold tracking-wider text-slate-300 uppercase tabular-nums">
+            <p className="mt-1 text-[clamp(10px,2.3cqw,12px)] font-semibold tracking-wider text-slate-300 uppercase tabular-nums">
               1° Posto · Superate {winnerInfo.totalContestants - 1} · {winnerInfo.durationSeconds}s
             </p>
 
@@ -1897,24 +1902,24 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
       )}
 
       {/* Bottom Live Elimination Ticker */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4 select-none sm:bottom-6">
+      <div className="pointer-events-none absolute inset-x-0 bottom-[3.5cqw] flex justify-center px-[3.5cqw] select-none">
         {lastElimination ? (
           <div
             key={lastElimination.id}
-            className="animate-ticker-pop flex max-w-[94%] items-center gap-3 rounded-full border border-white/15 bg-slate-950/85 py-2 pr-5 pl-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-md"
+            className="animate-ticker-pop flex max-w-[94%] items-center gap-2.5 rounded-full border border-white/15 bg-slate-950/85 py-1.5 pr-4 pl-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-md"
           >
             <img
               src={lastElimination.contestant.badgeDataUrl}
               alt={lastElimination.contestant.name}
-              className="h-8 w-8 shrink-0 rounded-full ring-1 ring-white/30"
+              className="h-[clamp(24px,6cqw,32px)] w-[clamp(24px,6cqw,32px)] shrink-0 rounded-full ring-1 ring-white/30"
             />
-            <span className="truncate text-base font-bold tracking-tight text-white">
+            <span className="truncate text-[clamp(12px,3.1cqw,16px)] font-bold tracking-tight text-white">
               <span className="text-slate-100">{lastElimination.contestant.name}</span>{' '}
               <span className="text-rose-400">è FUORI!</span>
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-2 rounded-full border border-white/12 bg-slate-950/70 px-5 py-2 text-xs font-semibold tracking-wide text-slate-300 backdrop-blur-md">
+          <div className="flex items-center gap-2 rounded-full border border-white/12 bg-slate-950/70 px-4 py-1.5 text-[clamp(10px,2.4cqw,12px)] font-semibold tracking-wide text-slate-300 backdrop-blur-md">
             <span>L&apos;ultima squadra rimasta nell&apos;anello vince</span>
           </div>
         )}
